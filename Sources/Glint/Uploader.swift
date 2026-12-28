@@ -70,7 +70,7 @@ enum Uploader {
         var image = capture.image
         if Prefs.redactBeforeUpload {
             let regions = await TextRecognizer.sensitiveRegions(in: image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms)
-            if !regions.isEmpty, let redacted = Renderer.render(image, annotations: regions.map { Annotation(Prefs.redactStyle.kind($0)) }) {
+            if !regions.isEmpty, let redacted = Renderer.render(image, annotations: regions.map(Prefs.redactStyle.annotation)) {
                 image = redacted
             }
         }

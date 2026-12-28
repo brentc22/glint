@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Redact covers with a solid box by default. Squares and blur are averages of the hidden
+  pixels, and a short number could be worked out from them by comparing guesses. If you
+  picked a style yourself it stays; Settings → Privacy now says what the difference is.
+- Redact finds an IBAN with a BIC or bank name behind it and a card number with its expiry
+  date or CVV behind it. Both were missed before.
+- Redact covers passwords and secrets next to their label (`password: …`, `API_KEY=…`), and
+  GitLab and Supabase secret keys.
+- One of your own words inside an email address no longer leaves the rest of it readable.
+- Done, Copy, Save, Pin and Upload wait for a running Redact scan. Before, they could export
+  the screenshot uncovered.
 - Glint updates itself. Once a day it asks GitHub whether there's a newer version and
   offers to install it: Install and Relaunch, Later, or Skip This Version. The download is
   checked (app, version, signature) before it replaces anything. Settings → General →

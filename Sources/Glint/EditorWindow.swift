@@ -37,8 +37,8 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
         let canvas = CanvasView(model: model)
         canvas.commands = .init(copy: { [weak self] in self?.copyImage() },
                                 save: { [weak self] in self?.save() },
-                                close: { [weak self] in self?.close() },
-                                done: { [weak self] in self?.close() })
+                                close: { [weak self] in self?.finish() },
+                                done: { [weak self] in self?.finish() })
         let toolbar = NSHostingView(rootView: EditorToolbar(model: model, actions: .init(
             copy: { [weak self] in self?.copyImage() },
             save: { [weak self] in self?.save() },
@@ -46,7 +46,7 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
             copyText: { [weak self] in self?.copyText() },
             redact: { [weak self] in self?.redact() },
             upload: { [weak self] in self?.upload() },
-            done: { [weak self] in self?.close() })))
+            done: { [weak self] in self?.finish() })))
 
         let root = NSView()
         [toolbar, canvas].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; root.addSubview($0) }
@@ -70,31 +70,61 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
         if hasEdits { model.capture.update(model.export()) }
     }
 
+    /// Runs `action` once a running Redact scan has covered what it found. Without the wait,
+    /// Redact followed by a quick ⌘⏎ or ⌘C exports the secrets uncovered.
+    private func afterRedaction(_ action: @escaping () -> Void) {
+        guard let scan = model.redaction else { return action() }
+        Task {
+            _ = await scan.value
+            action()
+        }
+    }
+
+    /// Closes the window, keeping the edits — after a running scan. Asking twice closes once.
+    private func finish() {
+        afterRedaction { [self] in if isVisible || isMiniaturized { close() } }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard model.isRedacting else { return true }
+        finish()
+        return false
+    }
+
     private func copyImage() {
-        apply()
-        model.capture.copy()
-        Toast.show("Copied to clipboard")
+        afterRedaction { [self] in
+            apply()
+            model.capture.copy()
+            Toast.show("Copied to clipboard")
+        }
     }
 
     private func save() {
-        apply()
-        if let url = try? model.capture.save() {
-            Toast.show("Saved to \(url.deletingLastPathComponent().lastPathComponent)", symbol: "square.and.arrow.down.fill")
+        afterRedaction { [self] in
+            apply()
+            if let url = try? model.capture.save() {
+                Toast.show("Saved to \(url.deletingLastPathComponent().lastPathComponent)", symbol: "square.and.arrow.down.fill")
+            }
         }
     }
 
     private func upload() {
-        apply()
-        Uploader.share(model.capture)
+        afterRedaction { [self] in
+            apply()
+            Uploader.share(model.capture)
+        }
     }
 
     private func pin() {
-        apply()
-        onPin(model.capture)
+        afterRedaction { [self] in
+            apply()
+            onPin(model.capture)
+        }
     }
 
     private func copyText() {
         Task {
+            _ = await model.redaction?.value
             let text = await model.recognizedText()
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -182,7 +212,7 @@ private struct EditorToolbar: View {
                 Label(model.isRedacting ? "Scanning…" : "Redact", systemImage: "eye.slash")
             }
             .disabled(model.isRedacting)
-            .help("Find and pixelate emails, phone numbers, IBANs, card numbers, API keys and tokens — on-device")
+            .help("Find and cover emails, phone numbers, IBANs, card numbers, API keys and tokens — on-device")
             Menu {
                 Button("None") { model.backdrop = nil }
                 ForEach(Backdrop.presets.indices, id: \.self) { i in

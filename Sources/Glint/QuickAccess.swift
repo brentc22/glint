@@ -315,6 +315,8 @@ private struct QuickAccessCard: View {
             if let file = capture.file, let provider = NSItemProvider(contentsOf: file) { return provider }
             return NSItemProvider(object: capture.nsImage)
         }
+        // While Redact is still looking, copying or dragging would hand out the original.
+        .allowsHitTesting(!capture.isRedacting)
         .onAppear { scheduleDismiss() }
     }
 

@@ -306,14 +306,18 @@ private struct PrivacyPane: View {
             Section {
                 Toggle("Hide private info in every screenshot", isOn: $model.autoRedact)
             } footer: {
-                note("Emails, phone numbers, bank and card numbers, passwords and keys get covered up. It all happens on your Mac. Off: press Redact when you need it.")
+                note("Emails, phone numbers, bank and card numbers, keys, and passwords next to their label get covered up. It all happens on your Mac. Check the result before you share it. Off: press Redact when you need it.")
             }
             Section {
                 Picker("Cover it with", selection: $model.redactStyle) {
-                    Text("Squares").tag(Prefs.RedactStyle.pixelate)
-                    Text("Blur").tag(Prefs.RedactStyle.blur)
+                    Text("Solid").tag(RedactStyle.solid)
+                    Text("Squares").tag(RedactStyle.pixelate)
+                    Text("Blur").tag(RedactStyle.blur)
                 }
                 .pickerStyle(.segmented)
+                note(model.redactStyle == .solid
+                     ? "A black box. Nothing of the original is left."
+                     : "Softer to look at, but short text such as a number can sometimes be worked out. Use Solid for real secrets.")
                 DisclosureGroup("Choose what to hide") {
                     ForEach(SensitiveMatcher.Kind.allCases, id: \.self) { kind in
                         Toggle(kind.title, isOn: Binding(
