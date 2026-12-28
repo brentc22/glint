@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-12-28
+
+Redact no longer leaves things readable that it should hide, and Glint updates itself.
 
 - Redact covers with a solid box by default. Squares and blur are averages of the hidden
   pixels, and a short number could be worked out from them by comparing guesses. If you

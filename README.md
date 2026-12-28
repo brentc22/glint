@@ -233,7 +233,7 @@ make run                       # build, install to /Applications, launch
 ## Development
 
 ```sh
-make test                                         # 58 unit tests: matcher, renderer, stitcher, undo, OCR, GIF, SigV4, updater…
+make test                                         # 72 unit tests: matcher, renderer, stitcher, undo, OCR, GIF, SigV4, updater…
 make bundle                                       # Glint.app in the repo root
 Glint.app/Contents/MacOS/Glint --self-test        # every capture path for real, see below
 open Glint.app --args --edit docs/demo-input.png  # editor on the demo image, no permission needed
