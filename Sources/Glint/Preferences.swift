@@ -7,11 +7,6 @@ import GlintCore
 enum Prefs {
     enum Corner: String, CaseIterable { case left, right }
     enum Format: String, CaseIterable { case png, jpeg }
-    /// How Redact covers what it finds. Both draw only block averages, so both are safe.
-    enum RedactStyle: String, CaseIterable {
-        case pixelate, blur
-        func kind(_ rect: CGRect) -> Annotation.Kind { self == .blur ? .blur(rect) : .pixelate(rect) }
-    }
     /// How long motion takes: scales every spring's response and every fade.
     enum MotionSpeed: String, CaseIterable {
         case relaxed, standard, snappy
@@ -44,7 +39,7 @@ enum Prefs {
             "autoRedact": false,
             "redactKinds": SensitiveMatcher.Kind.allCases.map(\.rawValue),
             "customTerms": "",
-            "redactStyle": RedactStyle.pixelate.rawValue,
+            "redactStyle": RedactStyle.default.rawValue,
             "redactBeforeUpload": true,
             "uploadRegion": "auto",
             "recordFPS": 30,
@@ -93,7 +88,7 @@ enum Prefs {
     static var motionSpeed: MotionSpeed { MotionSpeed(rawValue: d.string(forKey: "motionSpeed") ?? "") ?? .standard }
     static var motionBounce: MotionBounce { MotionBounce(rawValue: d.string(forKey: "motionBounce") ?? "") ?? .subtle }
     static var redactBeforeUpload: Bool { d.bool(forKey: "redactBeforeUpload") }
-    static var redactStyle: RedactStyle { RedactStyle(rawValue: d.string(forKey: "redactStyle") ?? "") ?? .pixelate }
+    static var redactStyle: RedactStyle { RedactStyle(rawValue: d.string(forKey: "redactStyle") ?? "") ?? .default }
     static var customTerms: [String] {
         (d.string(forKey: "customTerms") ?? "").split(whereSeparator: \.isNewline).map(String.init)
     }

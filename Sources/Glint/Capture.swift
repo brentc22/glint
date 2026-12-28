@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 @MainActor
 final class Capture: ObservableObject {
     @Published private(set) var image: CGImage
+    /// Redact is still looking: `image` shows everything until it's done.
+    @Published var isRedacting = false
     let scale: CGFloat
     private(set) var file: URL?
     /// A window capture without its shadow, so the editor can frame it with a backdrop

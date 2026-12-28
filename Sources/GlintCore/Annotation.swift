@@ -41,7 +41,7 @@ public struct Annotation: Identifiable, Equatable, Sendable {
         case ellipse(CGRect)
         case highlight(CGRect)
         case pixelate(CGRect)
-        /// Soft blur, built from the same block averages as `pixelate` — just as unrecoverable.
+        /// Soft blur, built from the same block averages as `pixelate` — it gives away no more, and no less.
         case blur(CGRect)
         /// Dims everything outside the rectangle. Several spotlights share one dim layer.
         case spotlight(CGRect)

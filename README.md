@@ -5,8 +5,8 @@
 <h1 align="center">Glint</h1>
 
 <p align="center">
-  <b>A free, open-source screenshot tool for macOS that blurs your secrets before you share them.</b><br>
-  Capture, scroll-capture, record, annotate, pin and OCR. Emails, IBANs, card numbers and API keys get pixelated in one click, on-device.
+  <b>A free, open-source screenshot tool for macOS that hides your secrets before you share them.</b><br>
+  Capture, scroll-capture, record, annotate, pin and OCR. Emails, IBANs, card numbers and API keys get covered in one click, on-device.
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@ IBAN on an invoice. Blurring them by hand is tedious, so people don't.
 
 Glint finds them for you. It reads the screenshot with Apple's on-device text recognition,
 checks each match (IBANs and card numbers must pass their checksum, so an order number or
-a timestamp doesn't get blurred), and pixelates it. Each redaction is an ordinary
+a timestamp doesn't get covered), and puts a solid box over it. Each redaction is an ordinary
 annotation: move it, delete it, or add more.
 
 ## Features
@@ -81,8 +81,9 @@ annotation: move it, delete it, or add more.
 
 - Arrow, rectangle, ellipse, line, pen, highlighter, spotlight, text, numbered steps, blur,
   pixelate, black-out and crop, each with a single-key shortcut (<kbd>A</kbd>, <kbd>R</kbd>, <kbd>O</kbd>…).
-- **Blur and pixelate are both safe**: each is drawn only from block averages of the pixels
-  underneath, so neither can be sharpened back into readable text.
+- **Redact uses a solid box**: nothing of the original is left under it. Blur and pixelate
+  are drawn from block averages, so they can't be sharpened back, but short text such as a
+  number can sometimes be worked out by comparing guesses. Use them for looks, not for secrets.
 - Tapered arrows and soft shadows, so annotations look good without fiddling.
 - Select, move (arrow keys nudge), recolor and delete. Unlimited undo and redo.
 - **Backgrounds**: a gradient frame with rounded corners and a shadow, for posts and docs.

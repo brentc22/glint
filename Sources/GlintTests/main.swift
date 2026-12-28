@@ -56,6 +56,37 @@ T.test("custom terms: plain words case-insensitive, /regex/ as pattern") {
     T.equal(SensitiveMatcher.matches(in: text, customTerms: ["/[/", "  "]).count, 0, "broken regex and blanks ignored:")
 }
 
+T.test("IBAN followed by other text on the line") {
+    T.equal(matched("BE68 5390 0754 7034 BIC GKCCBEBB"), ["BE68 5390 0754 7034"])
+    T.equal(matched("BE68 5390 0754 7034 KBC"), ["BE68 5390 0754 7034"])
+    T.equal(matched("BE68 5390 0754 7034 NL91 ABNA 0417 1643 00"), ["BE68 5390 0754 7034", "NL91 ABNA 0417 1643 00"])
+    T.equal(matched("DE89 3704 0044 0532 0130 00 BIC COBADEFF"), ["DE89 3704 0044 0532 0130 00"])
+}
+T.test("card number followed by its expiry date or CVV") {
+    T.equal(matched("4111 1111 1111 1111 12/27"), ["4111 1111 1111 1111"])
+    T.equal(matched("4111 1111 1111 1111 123"), ["4111 1111 1111 1111"])
+    T.equal(matched("3782 822463 10005 12/27"), ["3782 822463 10005"])
+    T.equal(matched("1 5555 5555 5555 4444 12/27"), ["5555 5555 5555 4444"])
+}
+T.test("a wrong number stays uncovered with text after it, too") {
+    T.equal(matched("BE69 5390 0754 7034 BIC GKCCBEBB"), [])
+    T.equal(matched("order 4111 1111 1111 1112 12/27"), [])
+}
+T.test("a labelled password or secret: the value is covered, the label isn't") {
+    T.equal(matched("password: hunter2secret"), ["hunter2secret"])
+    T.equal(matched("Wachtwoord: geheim!"), ["geheim!"])
+    T.equal(matched("DB_PASSWORD=\"two words\""), ["\"two words\""])
+    T.equal(matched("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"), ["wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"])
+}
+T.test("ordinary text about passwords and tokens is left alone") {
+    T.equal(matched("Forgot your password? Token: expired. Secret: optional-field"), [])
+}
+T.test("a custom word inside a match doesn't leave the rest readable") {
+    let text = "mail jan@acme.com"
+    T.equal(SensitiveMatcher.matches(in: text, customTerms: ["acme"]).map { String(text[$0.range]) }, ["jan@acme.com"])
+    T.equal(SensitiveMatcher.matches(in: text, customTerms: ["mail jan"]).map { String(text[$0.range]) }, ["mail jan@acme.com"])
+}
+
 print("Document")
 let white = Renderer.draw(size: CGSize(width: 400, height: 200)) { ctx in
     ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
@@ -113,6 +144,16 @@ T.test("filled rectangle lands where it was drawn, top-left origin") {
     let out = Renderer.render(white, annotations: [Annotation(.filledRectangle(CGRect(x: 0, y: 0, width: 50, height: 20)), color: .black)])!
     T.equal(pixel(out, 10, 10)[0] < 50, true, "inside is black:")
     T.equal(pixel(out, 10, 150)[0], 255, "below is still white:")
+}
+T.test("the default redaction keeps nothing of what's underneath") {
+    // Two different secrets, a box on half pixels: the exports must be identical.
+    let area = CGRect(x: 20.5, y: 20.5, width: 300.3, height: 60.4)
+    let exports = ["4111 1111", "9876 5432"].map { secret -> CGImage in
+        let shot = Renderer.render(white, annotations: [Annotation(.text(secret, at: CGPoint(x: 40, y: 30), size: 30), color: .black)])!
+        return Renderer.render(shot, annotations: [RedactStyle.default.annotation(covering: area)])!
+    }
+    T.equal(RedactStyle.default, .solid)
+    T.expect(exports[0].dataProvider?.data == exports[1].dataProvider?.data, "the hidden text changes the export")
 }
 T.test("pixelate replaces detail with blocks") {
     // Checkerboard of 2px squares; pixelating averages it to flat grey.

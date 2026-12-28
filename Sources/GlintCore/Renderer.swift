@@ -132,7 +132,8 @@ public enum Renderer {
     /// Pixelates what's under `rect` in the original screenshot: every block becomes the
     /// exact average of its pixels. Averaging (not resampling, which keeps one real pixel
     /// per block) plus blocks that scale with the shorter side — a line of text becomes one
-    /// or two rows — leaves nothing to recover, unlike a blur over the real pixels.
+    /// or two rows — can't be sharpened back, unlike a blur over the real pixels. The averages
+    /// do depend on what they hide, so short text can be guessed: Redact uses `RedactStyle.solid`.
     private static func pixelate(_ image: CGImage, _ rect: CGRect, _ ctx: CGContext) {
         guard let grid = BlockGrid(image, rect) else { return }
         for row in 0..<grid.rows {
@@ -147,10 +148,10 @@ public enum Renderer {
         }
     }
 
-    /// A blur that is as safe as `pixelate`: it smooths the block averages, never the real
+    /// A blur that gives away no more than `pixelate`: it smooths the block averages, never the real
     /// pixels. A Gaussian blur over the original keeps enough of text's shape to read it
     /// back (or to brute-force a short number); this only has one colour per block to work
-    /// with, so it looks soft and still hides everything.
+    /// with. Like `pixelate` it is for looks, not for secrets.
     private static func blur(_ image: CGImage, _ rect: CGRect, _ ctx: CGContext) {
         guard let grid = BlockGrid(image, rect), let small = grid.image() else { return }
         let block = CGFloat(grid.block)

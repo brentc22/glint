@@ -55,7 +55,9 @@ final class EditorModel: ObservableObject {
     @Published var color: RGBA = .red { didSet { restyleSelection() } }
     @Published var size: StrokeSize = .medium { didSet { restyleSelection() } }
     @Published var selectedID: Annotation.ID?
-    @Published private(set) var isRedacting = false
+    /// The running Redact scan, if any. Until it ends, an export would show the secrets.
+    @Published private(set) var redaction: Task<Int, Never>?
+    var isRedacting: Bool { redaction != nil }
     @Published var backdrop: Int? { didSet { document.apply { $0.backdrop = backdrop.map { Backdrop.presets[$0] } } } }
 
     let capture: Capture
@@ -100,18 +102,24 @@ final class EditorModel: ObservableObject {
     }
 
     /// Finds emails, phone numbers, IBANs, card numbers, API keys, tokens and IPs with
-    /// on-device OCR and pixelates them — as ordinary annotations, so each can be moved
+    /// on-device OCR and covers them — as ordinary annotations, so each can be moved
     /// or deleted if it caught too much.
     func autoRedact() async -> Int {
-        isRedacting = true
-        defer { isRedacting = false }
+        if let redaction { return await redaction.value }
+        let scan = Task { await coverSensitiveRegions() }
+        redaction = scan
+        defer { redaction = nil }
+        return await scan.value
+    }
+
+    private func coverSensitiveRegions() async -> Int {
         let regions = await TextRecognizer.sensitiveRegions(in: document.image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms)
         let existing = document.annotations.compactMap { a -> CGRect? in
-            switch a.kind { case let .pixelate(r), let .blur(r): r; default: nil }
+            switch a.kind { case let .pixelate(r), let .blur(r), let .filledRectangle(r): r; default: nil }
         }
-        let new = regions.filter { !existing.contains($0) }
+        let new = regions.filter { !existing.contains($0) && !existing.contains($0.integral) }
         guard !new.isEmpty else { return 0 }
-        mutate { doc in doc.apply { state in state.annotations += new.map { Annotation(Prefs.redactStyle.kind($0)) } } }
+        mutate { doc in doc.apply { state in state.annotations += new.map(Prefs.redactStyle.annotation) } }
         return new.count
     }
 
