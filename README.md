@@ -19,7 +19,7 @@
 <p align="center"><code>brew install --cask brentc22/tap/glint</code></p>
 
 <p align="center">
-  <img src="docs/redact.png" width="720" alt="Glint editor after one click on Redact: email, phone, IBAN, card number, API key and IP address are pixelated; name and plan are untouched">
+  <img src="docs/redact.png" width="720" alt="Glint editor after one click on Redact: email, phone, IBAN, card number, API key and IP address are covered; name and plan are untouched">
 </p>
 
 ---

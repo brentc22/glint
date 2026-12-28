@@ -388,8 +388,8 @@ T.test("finds an email in rendered text and returns its box") {
     nonisolated(unsafe) var regions: [CGRect] = []
     nonisolated(unsafe) var text = ""
     Task.detached {
-        text = await TextRecognizer.text(in: image)
-        regions = await TextRecognizer.sensitiveRegions(in: image)
+        text = (try? await TextRecognizer.text(in: image)) ?? ""
+        regions = (try? await TextRecognizer.sensitiveRegions(in: image)) ?? []
         sema.signal()
     }
     sema.wait()
@@ -410,12 +410,39 @@ T.test("redacts exactly the six sensitive values on the demo screen") {
     }
     let sema = DispatchSemaphore(value: 0)
     nonisolated(unsafe) var regions: [CGRect] = []
-    Task.detached { regions = await TextRecognizer.sensitiveRegions(in: image); sema.signal() }
+    Task.detached { regions = (try? await TextRecognizer.sensitiveRegions(in: image)) ?? []; sema.signal() }
     sema.wait()
     // email, phone, IBAN, card, API key, IP — not the name, the plan or the labels.
     T.equal(regions.count, 6)
     // Every value sits in the right-hand column (x ≥ 1100 px at 2×).
     T.expect(regions.allSatisfy { $0.minX > 1000 }, "a label got redacted: \(regions)")
+}
+
+T.test("a password in its own column is covered, buttons and headers next to a label aren't") {
+    func values(_ row: [(String, CGFloat)]) -> [String] {
+        let lines = row.map { TextRecognizer.Line(text: $0.0, frame: CGRect(x: $0.1, y: 100, width: 80, height: 20)) }
+        return TextRecognizer.labelledValues(lines).sorted().map { lines[$0].text }
+    }
+    T.equal(values([("Password", 0), ("hunter2secret", 300)]), ["hunter2secret"])
+    T.equal(values([("Wachtwoord:", 0), ("geheim", 300), ("Wijzigen", 500)]), ["geheim"])
+    T.equal(values([("Secret API key", 0), ("Xa81kQpL0zR4", 300)]), ["Xa81kQpL0zR4"])
+    T.equal(values([("Password", 0), ("Change", 300)]), [], "a button:")
+    T.equal(values([("Token", 0), ("Created", 300)]), [], "a table header:")
+    T.equal(values([("hunter2secret", 0), ("Password", 300)]), [], "left of the label:")
+}
+T.test("a password in its own column, read from an image") {
+    let image = Renderer.render(Renderer.draw(size: CGSize(width: 1200, height: 200)) { ctx in
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 1200, height: 200))
+    }!, annotations: [
+        Annotation(.text("Password", at: CGPoint(x: 40, y: 70), size: 36), color: .black),
+        Annotation(.text("hunter2secret", at: CGPoint(x: 700, y: 70), size: 36), color: .black),
+    ])!
+    let sema = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) var regions: [CGRect] = []
+    Task.detached { regions = (try? await TextRecognizer.sensitiveRegions(in: image)) ?? []; sema.signal() }
+    sema.wait()
+    T.equal(regions.count, 1)
+    T.expect(regions.allSatisfy { $0.minX > 600 }, "covers the value, not the label: \(regions)")
 }
 
 print("GIFEncoder")
@@ -450,6 +477,13 @@ T.test("tall images are read in overlapping tiles") {
 }
 
 print("HistorySearch")
+T.test("text of a redacted or deleted screenshot is forgotten") {
+    let (old, new) = (Date(timeIntervalSince1970: 100.1), Date(timeIntervalSince1970: 100.4))
+    let texts = [HistorySearch.key(path: "/a.png", modified: old): "secret",
+                 HistorySearch.key(path: "/gone.png", modified: old): "secret",
+                 HistorySearch.key(path: "/b.png", modified: old): "kept"]
+    T.equal(Array(HistorySearch.pruned(texts, files: [("/a.png", new), ("/b.png", old)]).values), ["kept"])
+}
 T.test("every word must match the name or the text, ignoring case and accents") {
     T.expect(HistorySearch.matches("factuur acme", name: "Glint 2026-09-24.png", text: "Factuur 2291\nACME bv"), "words on two lines")
     T.expect(HistorySearch.matches("cafe", name: "x.png", text: "Café Central"), "accents")
@@ -461,6 +495,8 @@ T.test("a file edited after capture gets a new cache key") {
     let path = "/tmp/a.png"
     T.expect(HistorySearch.key(path: path, modified: Date(timeIntervalSince1970: 100))
              != HistorySearch.key(path: path, modified: Date(timeIntervalSince1970: 200)), "keys differ")
+    T.expect(HistorySearch.key(path: path, modified: Date(timeIntervalSince1970: 100.1))
+             != HistorySearch.key(path: path, modified: Date(timeIntervalSince1970: 100.4)), "also within one second")
 }
 
 print("Keystroke (recordings)")

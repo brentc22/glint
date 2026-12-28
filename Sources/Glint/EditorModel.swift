@@ -56,7 +56,7 @@ final class EditorModel: ObservableObject {
     @Published var size: StrokeSize = .medium { didSet { restyleSelection() } }
     @Published var selectedID: Annotation.ID?
     /// The running Redact scan, if any. Until it ends, an export would show the secrets.
-    @Published private(set) var redaction: Task<Int, Never>?
+    @Published private(set) var redaction: Task<Int, Error>?
     var isRedacting: Bool { redaction != nil }
     @Published var backdrop: Int? { didSet { document.apply { $0.backdrop = backdrop.map { Backdrop.presets[$0] } } } }
 
@@ -104,16 +104,16 @@ final class EditorModel: ObservableObject {
     /// Finds emails, phone numbers, IBANs, card numbers, API keys, tokens and IPs with
     /// on-device OCR and covers them — as ordinary annotations, so each can be moved
     /// or deleted if it caught too much.
-    func autoRedact() async -> Int {
-        if let redaction { return await redaction.value }
-        let scan = Task { await coverSensitiveRegions() }
+    func autoRedact() async throws -> Int {
+        if let redaction { return try await redaction.value }
+        let scan = Task { try await coverSensitiveRegions() }
         redaction = scan
-        defer { redaction = nil }
-        return await scan.value
+        return try await scan.value
     }
 
-    private func coverSensitiveRegions() async -> Int {
-        let regions = await TextRecognizer.sensitiveRegions(in: document.image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms)
+    private func coverSensitiveRegions() async throws -> Int {
+        defer { redaction = nil }  // before anyone waiting for the scan carries on
+        let regions = try await TextRecognizer.sensitiveRegions(in: document.image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms)
         let existing = document.annotations.compactMap { a -> CGRect? in
             switch a.kind { case let .pixelate(r), let .blur(r), let .filledRectangle(r): r; default: nil }
         }
@@ -123,9 +123,13 @@ final class EditorModel: ObservableObject {
         return new.count
     }
 
-    func recognizedText() async -> String { await TextRecognizer.text(in: document.render() ?? document.image) }
+    func recognizedText() async throws -> String { try await TextRecognizer.text(in: export()) }
 
-    func export() -> CGImage { document.render() ?? document.image }
+    /// Throws rather than falling back to the bare screenshot, which would show what's covered.
+    func export() throws -> CGImage {
+        guard let image = document.render() else { throw Capture.FileError.encoding }
+        return image
+    }
 }
 
 extension Annotation.Kind {

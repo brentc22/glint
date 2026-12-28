@@ -153,6 +153,28 @@ public enum SensitiveMatcher {
         return found.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 
+    private static let passwordLabel = try! NSRegularExpression(
+        pattern: #"(?i)^(?:[\p{L}-]+ ){0,2}(?:password|passphrase|passcode|wachtwoord)\s*:?$"#)
+    private static let keyLabel = try! NSRegularExpression(
+        pattern: #"(?i)^(?:[\p{L}-]+ ){0,2}(?:secret|token|(?:api|access|secret|private)[ _-]?key)\s*:?$"#)
+
+    private static func fits(_ regex: NSRegularExpression, _ text: String) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    /// A line that is only a label: "Password", "Secret API key:".
+    static func isSecretLabel(_ text: String) -> Bool { fits(passwordLabel, text) || fits(keyLabel, text) }
+
+    /// Whether `value`, found next to `label`, looks like the secret and not like a button or
+    /// the next column's header ("Password   Change", "Token   Created").
+    static func isSecret(_ value: String, labelled label: String) -> Bool {
+        if fits(passwordLabel, label) {
+            if label.hasSuffix(":") { return value.count >= 4 }
+            return value.count >= 4 && !value.contains(" ") && value.contains { !$0.isLetter }
+        }
+        return value.count >= 8 && !value.contains(" ") && value.contains(where: \.isNumber)
+    }
+
     static func customPattern(_ term: String) -> NSRegularExpression? {
         let t = term.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return nil }

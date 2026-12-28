@@ -66,8 +66,33 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
 
     private var hasEdits: Bool { model.document.canUndo }
 
-    private func apply() {
-        if hasEdits { model.capture.update(model.export()) }
+    /// False when the edits didn't make it into the capture or its file. The caller then stops:
+    /// copying or uploading now could hand out the version without the redactions.
+    private func apply() -> Bool {
+        guard hasEdits else { return true }
+        do {
+            try model.capture.update(model.export())
+            return true
+        } catch {
+            Self.warn(error)
+            return false
+        }
+    }
+
+    private static func warn(_ error: Error) {
+        Toast.show(error.localizedDescription, symbol: "exclamationmark.triangle.fill")
+    }
+
+    /// Quitting doesn't close windows, so the edits have to be kept here.
+    /// False while a scan is running, whose result would be lost.
+    static func keepOpenEdits() -> Bool {
+        guard !open.contains(where: \.model.isRedacting) else { return false }
+        open.forEach { _ = $0.apply() }
+        return true
+    }
+
+    static func redactionsFinished() async {
+        for window in open { _ = try? await window.model.redaction?.value }
     }
 
     /// Runs `action` once a running Redact scan has covered what it found. Without the wait,
@@ -75,7 +100,9 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
     private func afterRedaction(_ action: @escaping () -> Void) {
         guard let scan = model.redaction else { return action() }
         Task {
-            _ = await scan.value
+            // A failed scan has covered nothing, and `redact` says so. Stop here: the next
+            // press goes through, but only after the warning.
+            guard (try? await scan.value) != nil else { return }
             action()
         }
     }
@@ -93,7 +120,7 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
 
     private func copyImage() {
         afterRedaction { [self] in
-            apply()
+            guard apply() else { return }
             model.capture.copy()
             Toast.show("Copied to clipboard")
         }
@@ -101,31 +128,35 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
 
     private func save() {
         afterRedaction { [self] in
-            apply()
-            if let url = try? model.capture.save() {
+            guard apply() else { return }
+            do {
+                let url = try model.capture.save()
                 Toast.show("Saved to \(url.deletingLastPathComponent().lastPathComponent)", symbol: "square.and.arrow.down.fill")
-            }
+            } catch { Self.warn(error) }
         }
     }
 
     private func upload() {
         afterRedaction { [self] in
-            apply()
+            guard apply() else { return }
             Uploader.share(model.capture)
         }
     }
 
     private func pin() {
         afterRedaction { [self] in
-            apply()
+            guard apply() else { return }
             onPin(model.capture)
         }
     }
 
     private func copyText() {
         Task {
-            _ = await model.redaction?.value
-            let text = await model.recognizedText()
+            let text: String
+            do {
+                _ = try await model.redaction?.value
+                text = try await model.recognizedText()
+            } catch { return Self.warn(error) }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             Toast.show(text.isEmpty ? "No text found" : "Copied \(text.split(whereSeparator: \.isWhitespace).count) words",
@@ -135,14 +166,17 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
 
     private func redact() {
         Task {
-            let count = await model.autoRedact()
+            let count: Int
+            do { count = try await model.autoRedact() } catch {
+                return Toast.show("\(error.localizedDescription) — nothing was covered", symbol: "exclamationmark.triangle.fill")
+            }
             Toast.show(count == 0 ? "Nothing sensitive found" : "Redacted \(count) item\(count == 1 ? "" : "s")",
                        symbol: count == 0 ? "checkmark.shield" : "eye.slash.fill")
         }
     }
 
     func windowWillClose(_ notification: Notification) {
-        apply()
+        _ = apply()
         Self.open.removeAll { $0 === self }
     }
 }

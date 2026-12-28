@@ -34,12 +34,41 @@ final class Capture: ObservableObject {
     var pointSize: CGSize { CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale) }
     var nsImage: NSImage { NSImage(cgImage: image, size: pointSize) }
 
+    enum FileError: LocalizedError {
+        case stale(String), encoding
+        var errorDescription: String? {
+            switch self {
+            case let .stale(name): "Couldn't change \(name) — that file still shows the original"
+            case .encoding: "Couldn't save the image"
+            }
+        }
+    }
+
     /// Swaps in an edited version, rewriting the file and clipboard it already went to.
-    func update(_ edited: CGImage) {
+    /// Throws when the file couldn't be rewritten. It then lets go of that file, so a later
+    /// copy or save doesn't hand out the version without the edits.
+    func update(_ edited: CGImage) throws {
         image = edited
         bareWindow = nil
-        if let file { try? Self.encode(edited, scale: scale, as: file.pathExtension.lowercased() == "png" ? .png : .jpeg).write(to: file) }
+        var stale: String?
+        if let old = file {
+            do {
+                try write(to: old)
+                HistoryWindow.fileChanged()
+            } catch {
+                stale = old.lastPathComponent
+                file = nil
+            }
+        }
         if Prefs.copyToClipboard { copy() }
+        if let stale { throw FileError.stale(stale) }
+    }
+
+    /// Atomic: a full disk leaves the old file whole instead of half a new one.
+    private func write(to url: URL) throws {
+        let data = Self.encode(image, scale: scale, as: url.pathExtension.lowercased() == "png" ? .png : .jpeg)
+        guard !data.isEmpty else { throw FileError.encoding }
+        try data.write(to: url, options: .atomic)
     }
 
     /// A trimmed recording starts on a different frame. Only the picture changes: the file
@@ -65,7 +94,7 @@ final class Capture: ObservableObject {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let type: UTType = Prefs.format == .png ? .png : .jpeg
         let url = FileNaming.unique(FileNaming.name(prefix: Prefs.filenamePrefix, ext: type == .png ? "png" : "jpg"), in: folder)
-        try Self.encode(image, scale: scale, as: type).write(to: url)
+        try write(to: url)
         file = url
         return url
     }
@@ -77,8 +106,7 @@ final class Capture: ObservableObject {
         panel.directoryURL = Prefs.saveFolder
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let type: UTType = url.pathExtension.lowercased() == "png" ? .png : .jpeg
-        try? Self.encode(image, scale: scale, as: type).write(to: url)
+        do { try write(to: url) } catch { Toast.show(error.localizedDescription, symbol: "exclamationmark.triangle.fill") }
     }
 
     /// PNG with the DPI set to 72 × scale, so a Retina shot shows at its real size in

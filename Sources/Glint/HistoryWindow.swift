@@ -35,6 +35,12 @@ enum HistoryWindow {
     static func refresh() {
         if window?.isVisible == true { model?.reload() }
     }
+
+    /// A screenshot was redacted, edited or deleted: forget the text read from the old version,
+    /// also when the window was never opened.
+    static func fileChanged() {
+        if let model { model.reload() } else { HistoryModel.pruneCache() }
+    }
 }
 
 struct HistoryItem: Identifiable, Hashable {
@@ -84,18 +90,43 @@ final class HistoryModel: ObservableObject {
         }
     }
 
-    func reload() {
+    private static func savedFiles() -> [HistoryItem] {
         let folder = Prefs.saveFolder
         let keys: [URLResourceKey] = [.contentModificationDateKey]
         // Hidden files are Glint's own half-written trims and mixdowns.
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
                                                                   options: .skipsHiddenFiles)) ?? []
-        items = files
+        return files
             .filter { Self.types.contains($0.pathExtension.lowercased()) }
             .map { HistoryItem(url: $0, modified: (try? $0.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast) }
             .sorted { $0.modified > $1.modified }
-        thumbnails = thumbnails.filter { url, _ in items.contains { $0.url == url } }
+    }
+
+    func reload() {
+        let before = Set(items)
+        items = Self.savedFiles()
+        // A changed file gets a new thumbnail: the old one shows it before it was redacted.
+        let unchanged = Set(items.filter(before.contains).map(\.url))
+        let outdated = items.filter { thumbnails[$0.url] != nil && !unchanged.contains($0.url) }
+        thumbnails = thumbnails.filter { unchanged.contains($0.key) }
+        outdated.forEach(thumbnail)
+        let kept = Self.pruned(texts, to: items)
+        if kept.count != texts.count {
+            texts = kept
+            Self.saveCache(texts)
+        }
         index()
+    }
+
+    private static func pruned(_ texts: [String: String], to items: [HistoryItem]) -> [String: String] {
+        HistorySearch.pruned(texts, files: items.map { ($0.url.path, $0.modified) })
+    }
+
+    static func pruneCache() {
+        let texts = loadCache()
+        guard !texts.isEmpty else { return }
+        let kept = pruned(texts, to: savedFiles())
+        if kept.count != texts.count { saveCache(kept) }
     }
 
     func thumbnail(for item: HistoryItem) {
@@ -105,7 +136,10 @@ final class HistoryModel: ObservableObject {
         let url = item.url
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { rep, _ in
             guard let image = rep?.nsImage else { return }
-            Task { @MainActor in self.thumbnails[url] = image }
+            Task { @MainActor in
+                // Unless the file changed while this was being made.
+                if self.items.contains(item) { self.thumbnails[url] = image }
+            }
         }
     }
 
@@ -127,7 +161,8 @@ final class HistoryModel: ObservableObject {
                 guard !Task.isCancelled else { return }
                 let text = await Self.read(item.url)
                 guard !Task.isCancelled else { return }  // a newer run owns the count now
-                texts[HistorySearch.key(path: item.url.path, modified: item.modified)] = text
+                // Couldn't be read: leave it out, so it's tried again next time.
+                if let text { texts[HistorySearch.key(path: item.url.path, modified: item.modified)] = text }
                 pending -= 1
                 if pending % 10 == 0 { Self.saveCache(texts) }
             }
@@ -136,10 +171,10 @@ final class HistoryModel: ObservableObject {
         }
     }
 
-    private static func read(_ url: URL) async -> String {
+    private static func read(_ url: URL) async -> String? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return "" }
-        return await TextRecognizer.text(in: image)
+        return try? await TextRecognizer.text(in: image)
     }
 
     // MARK: Actions
@@ -172,7 +207,10 @@ final class HistoryModel: ObservableObject {
 
     private static func saveCache(_ texts: [String: String]) {
         try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(texts).write(to: cacheURL, options: .atomic)
+        do { try JSONEncoder().encode(texts).write(to: cacheURL, options: .atomic) } catch {
+            // Better no cache than one that still holds text it should have forgotten.
+            try? FileManager.default.removeItem(at: cacheURL)
+        }
     }
 }
 

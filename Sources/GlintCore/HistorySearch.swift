@@ -16,7 +16,15 @@ public enum HistorySearch {
     }
 
     /// Cache key for a file's recognized text: a changed file (edited after capture) is read again.
+    /// In milliseconds: redacting right after the capture often lands in the same second.
     public static func key(path: String, modified: Date) -> String {
-        "\(path)|\(Int(modified.timeIntervalSince1970))"
+        "\(path)|\(Int((modified.timeIntervalSince1970 * 1000).rounded()))"
+    }
+
+    /// The cached texts that still belong to a file as it is now. The text of a screenshot
+    /// that was redacted or deleted must not outlive it.
+    public static func pruned(_ texts: [String: String], files: [(path: String, modified: Date)]) -> [String: String] {
+        let current = Set(files.map { key(path: $0.path, modified: $0.modified) })
+        return texts.filter { current.contains($0.key) }
     }
 }

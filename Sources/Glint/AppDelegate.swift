@@ -45,6 +45,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Once per version of Glint and macOS: that's when macOS prepares its text model anew.
+    private func prepareTextRecognition() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+        let current = "\(version) on \(ProcessInfo.processInfo.operatingSystemVersionString)"
+        guard UserDefaults.standard.string(forKey: "textRecognitionReady") != current else { return }
+        Task {
+            guard (try? await TextRecognizer.prepare()) != nil else { return }
+            UserDefaults.standard.set(current, forKey: "textRecognitionReady")
+        }
+    }
+
+    /// Open editors keep their edits when Glint quits, as they do when you close them.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard EditorWindow.keepOpenEdits() else {
+            // Redact is still looking. Quit again once it's done: `.terminateLater` would block
+            // the main actor, and with it the scan, when the updater is what quits Glint.
+            Task {
+                await EditorWindow.redactionsFinished()
+                sender.terminate(nil)
+            }
+            return .terminateCancel
+        }
+        return .terminateNow
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Prefs.registerDefaults()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -58,7 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         registerShortcuts()
+        HistoryWindow.fileChanged()  // screenshots deleted in Finder since last time
         Updater.shared.start()
+        prepareTextRecognition()
         showSettingsIfUpdateLostPermission()
 
         // `--edit <image>` and `--quick-access <image>` open an existing image straight
@@ -388,8 +415,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func finish(_ capture: Capture, screen: NSScreen?, from source: CGRect? = nil) {
         Capture.playShutter()
         Task {
-            if Prefs.autoRedact { _ = await Self.redactInPlace(capture) }
-            if Prefs.autoSave { _ = try? capture.save(); HistoryWindow.refresh() }
+            if Prefs.autoRedact {
+                do { _ = try await Self.redactInPlace(capture) } catch {
+                    // Not saved, not copied: open it, so nothing is lost and you decide.
+                    edit(capture)
+                    return Toast.show("Couldn't check for private info — not saved or copied", symbol: "exclamationmark.triangle.fill")
+                }
+            }
+            if Prefs.autoSave {
+                do { try capture.save() } catch {
+                    Toast.show("Not saved: \(error.localizedDescription)", symbol: "exclamationmark.triangle.fill")
+                }
+                HistoryWindow.refresh()
+            }
             if Prefs.copyToClipboard { capture.copy() }
             if Prefs.openEditor { edit(capture) } else if Prefs.showQuickAccess { quickAccess.show(capture, on: screen, from: source) }
         }
@@ -427,20 +465,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func redact(_ capture: Capture) {
         Task {
-            let count = await Self.redactInPlace(capture)
+            let count: Int
+            do { count = try await Self.redactInPlace(capture) } catch {
+                return Toast.show(error is TextRecognizer.ReadError ? "\(error.localizedDescription) — nothing was covered"
+                                                                    : error.localizedDescription,
+                                  symbol: "exclamationmark.triangle.fill")
+            }
             Toast.show(count == 0 ? "Nothing sensitive found" : "Redacted \(count) item\(count == 1 ? "" : "s")",
                        symbol: count == 0 ? "checkmark.shield" : "eye.slash.fill")
         }
     }
 
-    private static func redactInPlace(_ capture: Capture) async -> Int {
+    private static func redactInPlace(_ capture: Capture) async throws -> Int {
         capture.isRedacting = true
         defer { capture.isRedacting = false }
-        let regions = await TextRecognizer.sensitiveRegions(in: capture.image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms)
-        guard !regions.isEmpty,
-              let redacted = Renderer.render(capture.image, annotations: regions.map(Prefs.redactStyle.annotation))
-        else { return 0 }
-        capture.update(redacted)
+        let regions = try await TextRecognizer.sensitiveRegions(in: capture.image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms)
+        guard !regions.isEmpty else { return 0 }
+        guard let redacted = Renderer.render(capture.image, annotations: regions.map(Prefs.redactStyle.annotation))
+        else { throw Capture.FileError.encoding }
+        try capture.update(redacted)
         return regions.count
     }
 
@@ -451,7 +494,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSPasteboard.general.setString(code, forType: .string)
             return Toast.show(code.count > 40 ? "Copied QR code" : "Copied \(code)", symbol: "qrcode")
         }
-        let text = await TextRecognizer.text(in: image)
+        guard let text = try? await TextRecognizer.text(in: image) else {
+            return Toast.show("Glint couldn't read this image", symbol: "exclamationmark.triangle.fill")
+        }
         guard !text.isEmpty else { return Toast.show("No text found", symbol: "text.magnifyingglass") }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
