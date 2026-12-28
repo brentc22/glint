@@ -7,19 +7,25 @@
   picked a style yourself it stays; Settings → Privacy now says what the difference is.
 - Redact finds an IBAN with a BIC or bank name behind it and a card number with its expiry
   date or CVV behind it. Both were missed before.
-- Redact covers passwords and secrets next to their label (`password: …`, `API_KEY=…`), and
-  GitLab and Supabase secret keys.
+- Redact covers passwords and secrets next to their label (`password: …`, `dbPassword: …`,
+  `API_KEY=…`), bearer tokens, and GitLab and Supabase secret keys.
 - One of your own words inside an email address no longer leaves the rest of it readable.
 - Done, Copy, Save, Pin and Upload wait for a running Redact scan. Before, they could export
   the screenshot uncovered.
+- While Redact is looking, the uncovered screenshot is taken off the clipboard. The covered
+  one replaces it, unless you copied something else in the meantime.
+- Blur or pixelate over a solid box no longer brings back what the box hides. Redact with
+  Solid also covers what was only blurred or pixelated before.
 - When a screenshot can't be read, Glint says so instead of "Nothing sensitive found". It
   then doesn't upload it, and with "Hide private info in every screenshot" on it opens the
   editor instead of saving or copying.
 - If the Neural Engine fails, text recognition carries on using the CPU. After an update,
   macOS prepares its text model in the background instead of during your first Redact.
 - A password or key in its own column, next to its label, is covered too.
-- The history search forgets the text of a screenshot once it's redacted, edited or deleted.
-- A file that couldn't be saved or changed gets a message. Quitting keeps open edits.
+- The history search forgets the text of a screenshot once it's redacted, edited or
+  moved to the Trash, and at the next start when it was deleted in Finder.
+- A file that couldn't be saved or changed gets a message. Quitting keeps open edits and
+  lets a running Redact finish.
 - Glint updates itself. Once a day it asks GitHub whether there's a newer version and
   offers to install it: Install and Relaunch, Later, or Skip This Version. The download is
   checked (app, version, signature) before it replaces anything. Settings → General →

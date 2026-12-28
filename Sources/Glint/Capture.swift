@@ -47,7 +47,10 @@ final class Capture: ObservableObject {
     /// Swaps in an edited version, rewriting the file and clipboard it already went to.
     /// Throws when the file couldn't be rewritten. It then lets go of that file, so a later
     /// copy or save doesn't hand out the version without the edits.
-    func update(_ edited: CGImage) throws {
+    /// `quitting`: leave the clipboard alone, unless it still has this capture on it or it's
+    /// the only place the edits can go.
+    func update(_ edited: CGImage, quitting: Bool = false) throws {
+        let onClipboard = copied != nil && copied == NSPasteboard.general.changeCount
         image = edited
         bareWindow = nil
         var stale: String?
@@ -60,7 +63,7 @@ final class Capture: ObservableObject {
                 file = nil
             }
         }
-        if Prefs.copyToClipboard { copy() }
+        if quitting ? (onClipboard || (file == nil && Prefs.copyToClipboard)) : Prefs.copyToClipboard { copy() }
         if let stale { throw FileError.stale(stale) }
     }
 
@@ -78,14 +81,38 @@ final class Capture: ObservableObject {
         image = frame
     }
 
-    func copy() {
+    /// The clipboard's change count right after this capture went onto it, and right after it
+    /// was taken off for a scan. Any other number means something else was copied since.
+    private var copied: Int?
+    private var withdrawn: Int?
+
+    /// Redact starts: until it's done, ⌘V would paste the secrets uncovered.
+    func withdrawCopy() {
+        guard let copied, copied == NSPasteboard.general.changeCount else { return }
+        NSPasteboard.general.clearContents()
+        withdrawn = NSPasteboard.general.changeCount
+        self.copied = nil
+    }
+
+    /// Redact is done: puts the copy back, as `covered` when the result isn't in this capture
+    /// (and its file) yet. Not called after a failed scan: then the clipboard stays empty.
+    func returnCopy(as covered: CGImage? = nil) {
+        guard let withdrawn, withdrawn == NSPasteboard.general.changeCount else { return }
+        self.withdrawn = nil
+        copy(covered ?? image, file: covered == nil ? file : nil)
+    }
+
+    func copy() { copy(image, file: file) }
+
+    private func copy(_ image: CGImage, file: URL?) {
         let pb = NSPasteboard.general
         pb.clearContents()
+        defer { copied = pb.changeCount }
         if isVideo, let file { pb.writeObjects([file as NSURL]); return }
         // File URL first: Finder, Mail and Slack attach the actual file; PNG for everyone else.
         if let file { pb.writeObjects([file as NSURL]) }
         pb.setData(Self.png(image, scale: scale), forType: .png)
-        if let tiff = nsImage.tiffRepresentation { pb.setData(tiff, forType: .tiff) }
+        if let tiff = NSImage(cgImage: image, size: pointSize).tiffRepresentation { pb.setData(tiff, forType: .tiff) }
     }
 
     @discardableResult

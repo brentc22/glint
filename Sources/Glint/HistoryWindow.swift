@@ -137,8 +137,11 @@ final class HistoryModel: ObservableObject {
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { rep, _ in
             guard let image = rep?.nsImage else { return }
             Task { @MainActor in
-                // Unless the file changed while this was being made.
-                if self.items.contains(item) { self.thumbnails[url] = image }
+                if self.items.contains(item) {
+                    self.thumbnails[url] = image
+                } else if let changed = self.items.first(where: { $0.url == url }) {
+                    self.thumbnail(for: changed)  // the file changed while this was being made
+                }
             }
         }
     }

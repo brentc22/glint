@@ -78,8 +78,23 @@ T.test("a labelled password or secret: the value is covered, the label isn't") {
     T.equal(matched("DB_PASSWORD=\"two words\""), ["\"two words\""])
     T.equal(matched("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"), ["wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"])
 }
+T.test("labelled secrets the way code and forms write them") {
+    for (line, value) in [("dbPassword: Xk9mQ2zT7", "Xk9mQ2zT7"), ("PGPASSWORD=Xk9mQ2zT7", "Xk9mQ2zT7"),
+                          ("\"accessToken\": \"9f8a7b6c5d4e\"", "\"9f8a7b6c5d4e\""), ("SECRET_KEY_BASE=9f8a7b6c5d4e", "9f8a7b6c5d4e"),
+                          ("Authorization: Bearer 9f8a7b6c5d4e", "9f8a7b6c5d4e"), ("\"password\".\"Xk9mQ2zT7\"", "\"Xk9mQ2zT7\""),
+                          ("APL_KEY=9f8a7b6c5d4e", "9f8a7b6c5d4e"), ("Password: my dog Rex 2019", "my dog Rex 2019"),
+                          ("Password: correct horse battery", "correct horse battery"),
+                          ("Password Xk9mQ2zT7", "Xk9mQ2zT7"), ("Secret API key 9f8a7b6c5d4e", "9f8a7b6c5d4e")] {
+        T.equal(matched(line), [value], line)
+    }
+}
+T.test("an IBAN from a country without a known length needs only the checksum") {
+    T.equal(kinds("HN88CABF00000000000250005469"), [.iban])
+}
 T.test("ordinary text about passwords and tokens is left alone") {
     T.equal(matched("Forgot your password? Token: expired. Secret: optional-field"), [])
+    T.equal(matched("Reset password now"), [])
+    T.equal(matched("API key created"), [])
 }
 T.test("a custom word inside a match doesn't leave the rest readable") {
     let text = "mail jan@acme.com"
@@ -154,6 +169,18 @@ T.test("the default redaction keeps nothing of what's underneath") {
     }
     T.equal(RedactStyle.default, .solid)
     T.expect(exports[0].dataProvider?.data == exports[1].dataProvider?.data, "the hidden text changes the export")
+}
+T.test("pixelate and blur over a solid box show the box, not what it hides") {
+    let box = CGRect(x: 20, y: 20, width: 300, height: 60), over = CGRect(x: 0, y: 0, width: 360, height: 100)
+    for kind in [Annotation.Kind.pixelate(over), .blur(over)] {
+        let exports = ["4111 1111", "9876 5432"].map { secret -> CGImage in
+            let shot = Renderer.render(white, annotations: [Annotation(.text(secret, at: CGPoint(x: 40, y: 30), size: 30), color: .black)])!
+            return Renderer.render(shot, annotations: [RedactStyle.solid.annotation(covering: box), Annotation(kind)])!
+        }
+        T.expect(exports[0].dataProvider?.data == exports[1].dataProvider?.data, "\(kind) shows the hidden text")
+        T.expect(pixel(exports[0], 150, 50)[0] < 200, "the box still shows (\(pixel(exports[0], 150, 50)[0]))")
+        T.equal(pixel(exports[0], 150, 150)[0], 255, "outside is untouched:")
+    }
 }
 T.test("pixelate replaces detail with blocks") {
     // Checkerboard of 2px squares; pixelating averages it to flat grey.

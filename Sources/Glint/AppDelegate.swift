@@ -56,18 +56,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Open editors keep their edits when Glint quits, as they do when you close them.
+    /// Screenshots being checked outside an editor, and how many checks failed so far.
+    private static var runningRedactions = 0
+    static var failedRedactions = 0
+    private static var isRedacting: Bool { runningRedactions > 0 || EditorWindow.isRedacting }
+
+    /// Waits for every running Redact. False when one failed: Glint then stays open, so you see it.
+    private static func redactionsSucceed() async -> Bool {
+        let failed = failedRedactions
+        while isRedacting { try? await Task.sleep(for: .milliseconds(100)) }
+        return failedRedactions == failed && EditorWindow.keepOpenEdits()
+    }
+
+    /// Open editors keep their edits when Glint quits, as they do when you close them, and a
+    /// running Redact gets to finish: otherwise the uncovered file is what stays behind.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard EditorWindow.keepOpenEdits() else {
-            // Redact is still looking. Quit again once it's done: `.terminateLater` would block
-            // the main actor, and with it the scan, when the updater is what quits Glint.
-            Task {
-                await EditorWindow.redactionsFinished()
-                sender.terminate(nil)
-            }
-            return .terminateCancel
+        guard Self.isRedacting else { return EditorWindow.keepOpenEdits() ? .terminateNow : .terminateCancel }
+        // Logging out, restarting and the Dock ask through an Apple event. Cancelling would stop
+        // the logout, so there Glint asks for time.
+        if NSAppleEventManager.shared().currentAppleEvent != nil {
+            Task { sender.reply(toApplicationShouldTerminate: await Self.redactionsSucceed()) }
+            return .terminateLater
         }
-        return .terminateNow
+        // Otherwise quit again when it's done: `.terminateLater` would block the main actor, and
+        // with it the scan, when the updater is what quits Glint.
+        Task { if await Self.redactionsSucceed() { sender.terminate(nil) } }
+        return .terminateCancel
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -415,6 +429,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func finish(_ capture: Capture, screen: NSScreen?, from source: CGRect? = nil) {
         Capture.playShutter()
         Task {
+            // Until it's saved: quitting now would lose it.
+            Self.runningRedactions += 1
+            defer { Self.runningRedactions -= 1 }
             if Prefs.autoRedact {
                 do { _ = try await Self.redactInPlace(capture) } catch {
                     // Not saved, not copied: open it, so nothing is lost and you decide.
@@ -478,12 +495,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private static func redactInPlace(_ capture: Capture) async throws -> Int {
         capture.isRedacting = true
-        defer { capture.isRedacting = false }
+        runningRedactions += 1
+        capture.withdrawCopy()
+        var succeeded = false
+        defer {
+            capture.isRedacting = false
+            runningRedactions -= 1
+            if succeeded { capture.returnCopy() } else { failedRedactions += 1 }
+        }
         let regions = try await TextRecognizer.sensitiveRegions(in: capture.image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms)
-        guard !regions.isEmpty else { return 0 }
+        guard !regions.isEmpty else { succeeded = true; return 0 }
         guard let redacted = Renderer.render(capture.image, annotations: regions.map(Prefs.redactStyle.annotation))
         else { throw Capture.FileError.encoding }
         try capture.update(redacted)
+        succeeded = true
         return regions.count
     }
 
