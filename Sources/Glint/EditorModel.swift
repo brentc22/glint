@@ -55,8 +55,10 @@ final class EditorModel: ObservableObject {
     @Published var color: RGBA = .red { didSet { restyleSelection() } }
     @Published var size: StrokeSize = .medium { didSet { restyleSelection() } }
     @Published var selectedID: Annotation.ID?
+    /// What a scan found, and how much of it wasn't covered yet.
+    struct Redaction { let found: Int, covered: Int }
     /// The running Redact scan, if any. Until it ends, an export would show the secrets.
-    @Published private(set) var redaction: Task<Int, Never>?
+    @Published private(set) var redaction: Task<Redaction, Error>?
     var isRedacting: Bool { redaction != nil }
     @Published var backdrop: Int? { didSet { document.apply { $0.backdrop = backdrop.map { Backdrop.presets[$0] } } } }
 
@@ -104,28 +106,40 @@ final class EditorModel: ObservableObject {
     /// Finds emails, phone numbers, IBANs, card numbers, API keys, tokens and IPs with
     /// on-device OCR and covers them — as ordinary annotations, so each can be moved
     /// or deleted if it caught too much.
-    func autoRedact() async -> Int {
-        if let redaction { return await redaction.value }
-        let scan = Task { await coverSensitiveRegions() }
+    func autoRedact() async throws -> Redaction {
+        if let redaction { return try await redaction.value }
+        let scan = Task { try await coverSensitiveRegions() }
         redaction = scan
-        defer { redaction = nil }
-        return await scan.value
+        return try await scan.value
     }
 
-    private func coverSensitiveRegions() async -> Int {
-        let regions = await TextRecognizer.sensitiveRegions(in: document.image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms)
+    private func coverSensitiveRegions() async throws -> Redaction {
+        capture.withdrawCopy()
+        defer { redaction = nil }  // before anyone waiting for the scan carries on
+        let regions = try await TextRecognizer.sensitiveRegions(in: document.image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms)
         let existing = document.annotations.compactMap { a -> CGRect? in
-            switch a.kind { case let .pixelate(r), let .blur(r), let .filledRectangle(r): r; default: nil }
+            switch a.kind {
+            case let .filledRectangle(r): r
+            // Weaker than a solid box: when that's the style now, cover it again.
+            case let .pixelate(r), let .blur(r): Prefs.redactStyle == .solid ? nil : r
+            default: nil
+            }
         }
         let new = regions.filter { !existing.contains($0) && !existing.contains($0.integral) }
-        guard !new.isEmpty else { return 0 }
-        mutate { doc in doc.apply { state in state.annotations += new.map(Prefs.redactStyle.annotation) } }
-        return new.count
+        if !new.isEmpty {
+            mutate { doc in doc.apply { state in state.annotations += new.map(Prefs.redactStyle.annotation) } }
+        }
+        capture.returnCopy(as: try export())
+        return Redaction(found: regions.count, covered: new.count)
     }
 
-    func recognizedText() async -> String { await TextRecognizer.text(in: document.render() ?? document.image) }
+    func recognizedText() async throws -> String { try await TextRecognizer.text(in: export()) }
 
-    func export() -> CGImage { document.render() ?? document.image }
+    /// Throws rather than falling back to the bare screenshot, which would show what's covered.
+    func export() throws -> CGImage {
+        guard let image = document.render() else { throw Capture.FileError.encoding }
+        return image
+    }
 }
 
 extension Annotation.Kind {

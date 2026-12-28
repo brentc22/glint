@@ -33,8 +33,10 @@ public enum Renderer {
         let dim = spotlightDim(annotations.compactMap { if case let .spotlight(r) = $0.kind { r } else { nil } },
                                size: CGSize(width: image.width, height: image.height))
         if let dim { fillDim(dim, ctx) }
+        // They also read the original, so they need to know what a solid box hides.
+        let boxes = annotations.filter { if case .filledRectangle = $0.kind { true } else { false } }
         for annotation in annotations {
-            draw(annotation, over: image, ctx)
+            draw(annotation, over: image, boxes: boxes, ctx)
             if let dim, annotation.kind.paintsScreenshot {
                 ctx.saveGState()
                 ctx.clip(to: annotation.bounds)
@@ -46,7 +48,7 @@ public enum Renderer {
 
     // MARK: - Annotations
 
-    private static func draw(_ a: Annotation, over image: CGImage, _ ctx: CGContext) {
+    private static func draw(_ a: Annotation, over image: CGImage, boxes: [Annotation], _ ctx: CGContext) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         let color = a.color.cgColor
@@ -78,9 +80,9 @@ public enum Renderer {
             ctx.setFillColor(a.color.with(alpha: 0.45).cgColor)
             ctx.fill(r)
         case let .pixelate(r):
-            pixelate(image, r, ctx)
+            pixelate(image, r, boxes: boxes, ctx)
         case let .blur(r):
-            blur(image, r, ctx)
+            blur(image, r, boxes: boxes, ctx)
         case .spotlight:
             break  // drawn together, before the rest
         case let .freehand(points):
@@ -134,8 +136,8 @@ public enum Renderer {
     /// per block) plus blocks that scale with the shorter side — a line of text becomes one
     /// or two rows — can't be sharpened back, unlike a blur over the real pixels. The averages
     /// do depend on what they hide, so short text can be guessed: Redact uses `RedactStyle.solid`.
-    private static func pixelate(_ image: CGImage, _ rect: CGRect, _ ctx: CGContext) {
-        guard let grid = BlockGrid(image, rect) else { return }
+    private static func pixelate(_ image: CGImage, _ rect: CGRect, boxes: [Annotation], _ ctx: CGContext) {
+        guard let grid = BlockGrid(image, rect, boxes: boxes) else { return }
         for row in 0..<grid.rows {
             for col in 0..<grid.cols {
                 let i = (row * grid.cols + col) * 4
@@ -152,8 +154,8 @@ public enum Renderer {
     /// pixels. A Gaussian blur over the original keeps enough of text's shape to read it
     /// back (or to brute-force a short number); this only has one colour per block to work
     /// with. Like `pixelate` it is for looks, not for secrets.
-    private static func blur(_ image: CGImage, _ rect: CGRect, _ ctx: CGContext) {
-        guard let grid = BlockGrid(image, rect), let small = grid.image() else { return }
+    private static func blur(_ image: CGImage, _ rect: CGRect, boxes: [Annotation], _ ctx: CGContext) {
+        guard let grid = BlockGrid(image, rect, boxes: boxes), let small = grid.image() else { return }
         let block = CGFloat(grid.block)
         let covered = CGRect(x: 0, y: 0, width: CGFloat(grid.cols) * block, height: CGFloat(grid.rows) * block)
         let soft = CIImage(cgImage: small)
@@ -331,7 +333,8 @@ struct BlockGrid {
     /// Premultiplied sRGB RGBA, row 0 on top.
     let cells: [UInt8]
 
-    init?(_ image: CGImage, _ area: CGRect) {
+    /// `boxes`: solid boxes on the screenshot. They are averaged as boxes, not as what they hide.
+    init?(_ image: CGImage, _ area: CGRect, boxes: [Annotation] = []) {
         let r = area.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard !r.isEmpty, let source = image.cropping(to: r) else { return nil }
         let (w, h) = (source.width, source.height)
@@ -340,6 +343,11 @@ struct BlockGrid {
                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         bitmap.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))  // row 0 of the buffer = top
+        for box in boxes {
+            guard case let .filledRectangle(b) = box.kind else { continue }
+            bitmap.setFillColor(box.color.cgColor)
+            bitmap.fill(CGRect(x: b.minX - r.minX, y: CGFloat(h) - (b.maxY - r.minY), width: b.width, height: b.height))
+        }
 
         let block = Int(Renderer.pixelBlockSize(for: r))
         let cols = (w + block - 1) / block, rows = (h + block - 1) / block

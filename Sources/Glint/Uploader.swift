@@ -18,12 +18,13 @@ enum Uploader {
     }
 
     enum UploadError: LocalizedError {
-        case notConfigured, badEndpoint, badPublicURL, server(Int, String)
+        case notConfigured, badEndpoint, badPublicURL, notRedacted, server(Int, String)
         var errorDescription: String? {
             switch self {
             case .notConfigured: "Set up share links first: Settings → More → Share links."
             case .badEndpoint: "The endpoint under Settings → More → Share links must be an https:// address."
             case .badPublicURL: "Uploaded, but “Links start with” under Settings → More → Share links isn't a valid address."
+            case .notRedacted: "Not uploaded: Glint couldn't check it for private info."
             case let .server(code, message): "Upload failed (\(code))\(message.isEmpty ? "" : ": \(message)")"
             }
         }
@@ -69,10 +70,10 @@ enum Uploader {
         }
         var image = capture.image
         if Prefs.redactBeforeUpload {
-            let regions = await TextRecognizer.sensitiveRegions(in: image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms)
-            if !regions.isEmpty, let redacted = Renderer.render(image, annotations: regions.map(Prefs.redactStyle.annotation)) {
-                image = redacted
-            }
+            guard let regions = try? await TextRecognizer.sensitiveRegions(in: image, kinds: Prefs.redactKinds, customTerms: Prefs.customTerms),
+                  let redacted = regions.isEmpty ? image : Renderer.render(image, annotations: regions.map(Prefs.redactStyle.annotation))
+            else { throw UploadError.notRedacted }
+            image = redacted
         }
         let type: UTType = Prefs.format == .png ? .png : .jpeg
         return (Capture.encode(image, scale: capture.scale, as: type), type == .png ? "png" : "jpg", type.preferredMIMEType ?? "image/png")

@@ -7,6 +7,7 @@ public struct Document: Sendable {
         public var annotations: [Annotation] = []
         public var crop: CGRect?
         public var backdrop: Backdrop?
+        public init() {}
     }
 
     public let image: CGImage

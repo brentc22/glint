@@ -123,7 +123,7 @@ enum SelfTest {
 
         // 6. OCR on a real screen.
         if let shot = shots.first {
-            let text = await TextRecognizer.text(in: shot.image)
+            let text = (try? await TextRecognizer.text(in: shot.image)) ?? ""
             check("OCR on display 1: \(text.split(whereSeparator: \.isWhitespace).count) words", !text.isEmpty)
         }
 
@@ -244,7 +244,7 @@ enum SelfTest {
                   abs(image.height - expected) <= Int(8 * scale))
             // The exact height above proves nothing was skipped or doubled; OCR confirms the
             // content is really there. Vision misreads a few small 1× digits, hence 90 %.
-            let read = await TextRecognizer.text(in: image)
+            let read = (try? await TextRecognizer.text(in: image)) ?? ""
             let numbers = Set(read.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }.filter { (1...120).contains($0) })
             check("  OCR reads \(numbers.count)/120 line numbers, incl. first and last",
                   numbers.count >= 108 && numbers.contains(1) && numbers.contains(120))

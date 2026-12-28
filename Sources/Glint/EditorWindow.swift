@@ -64,10 +64,42 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
         makeFirstResponder(canvas)
     }
 
-    private var hasEdits: Bool { model.document.canUndo }
+    /// What the capture has now, so the same edits aren't written and copied twice.
+    private var applied = Document.State()
+    /// A failed `apply` keeps the window open once, not forever.
+    private var warnedOnClose = false
 
-    private func apply() {
-        if hasEdits { model.capture.update(model.export()) }
+    /// False when the edits didn't make it into the capture or its file. The caller then stops:
+    /// copying or uploading now could hand out the version without the redactions.
+    private func apply(quitting: Bool = false) -> Bool {
+        let state = model.document.state
+        guard state != applied else { return true }
+        do {
+            try model.capture.update(model.export(), quitting: quitting)
+            applied = state
+            return true
+        } catch {
+            Self.warn(error)
+            return false
+        }
+    }
+
+    private static func warn(_ error: Error) {
+        Toast.show(error.localizedDescription, symbol: "exclamationmark.triangle.fill")
+    }
+
+    static var isRedacting: Bool { open.contains { $0.model.isRedacting } }
+
+    /// Quitting doesn't close windows, so the edits have to be kept here. False when some
+    /// weren't, the first time: then you've seen the warning, and quitting again goes through.
+    static func keepOpenEdits() -> Bool {
+        open.map { $0.applyBeforeClosing(quitting: true) }.allSatisfy { $0 }
+    }
+
+    private func applyBeforeClosing(quitting: Bool = false) -> Bool {
+        if apply(quitting: quitting) || warnedOnClose { return true }
+        warnedOnClose = true
+        return false
     }
 
     /// Runs `action` once a running Redact scan has covered what it found. Without the wait,
@@ -75,25 +107,27 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
     private func afterRedaction(_ action: @escaping () -> Void) {
         guard let scan = model.redaction else { return action() }
         Task {
-            _ = await scan.value
+            // A failed scan has covered nothing, and `redact` says so. Stop here: the next
+            // press goes through, but only after the warning.
+            guard (try? await scan.value) != nil else { return }
             action()
         }
     }
 
     /// Closes the window, keeping the edits — after a running scan. Asking twice closes once.
     private func finish() {
-        afterRedaction { [self] in if isVisible || isMiniaturized { close() } }
+        afterRedaction { [self] in if isVisible || isMiniaturized, applyBeforeClosing() { close() } }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard model.isRedacting else { return true }
+        guard model.isRedacting else { return applyBeforeClosing() }
         finish()
         return false
     }
 
     private func copyImage() {
         afterRedaction { [self] in
-            apply()
+            guard apply() else { return }
             model.capture.copy()
             Toast.show("Copied to clipboard")
         }
@@ -101,31 +135,35 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
 
     private func save() {
         afterRedaction { [self] in
-            apply()
-            if let url = try? model.capture.save() {
+            guard apply() else { return }
+            do {
+                let url = try model.capture.save()
                 Toast.show("Saved to \(url.deletingLastPathComponent().lastPathComponent)", symbol: "square.and.arrow.down.fill")
-            }
+            } catch { Self.warn(error) }
         }
     }
 
     private func upload() {
         afterRedaction { [self] in
-            apply()
+            guard apply() else { return }
             Uploader.share(model.capture)
         }
     }
 
     private func pin() {
         afterRedaction { [self] in
-            apply()
+            guard apply() else { return }
             onPin(model.capture)
         }
     }
 
     private func copyText() {
         Task {
-            _ = await model.redaction?.value
-            let text = await model.recognizedText()
+            let text: String
+            do {
+                _ = try await model.redaction?.value
+                text = try await model.recognizedText()
+            } catch { return Self.warn(error) }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             Toast.show(text.isEmpty ? "No text found" : "Copied \(text.split(whereSeparator: \.isWhitespace).count) words",
@@ -135,14 +173,20 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
 
     private func redact() {
         Task {
-            let count = await model.autoRedact()
-            Toast.show(count == 0 ? "Nothing sensitive found" : "Redacted \(count) item\(count == 1 ? "" : "s")",
+            let result: EditorModel.Redaction
+            do { result = try await model.autoRedact() } catch {
+                AppDelegate.failedRedactions += 1
+                return Toast.show("\(error.localizedDescription) — nothing was covered", symbol: "exclamationmark.triangle.fill")
+            }
+            let count = result.covered
+            Toast.show(count == 0 ? (result.found == 0 ? "Nothing sensitive found" : "Already covered") : "Redacted \(count) item\(count == 1 ? "" : "s")",
                        symbol: count == 0 ? "checkmark.shield" : "eye.slash.fill")
         }
     }
 
     func windowWillClose(_ notification: Notification) {
-        apply()
+        // Already done, unless something closed the window directly.
+        if !warnedOnClose { _ = apply() }
         Self.open.removeAll { $0 === self }
     }
 }
